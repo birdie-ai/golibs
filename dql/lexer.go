@@ -123,7 +123,6 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 		if r == eof {
 			break
 		}
-		// '-' allows BCP 47 language tags as path steps, such as content.pt-BR.
 		if !unicode.IsLetter(r) && r != '_' && r != '-' && !unicode.IsDigit(r) {
 			break
 		}
@@ -176,7 +175,6 @@ func (l *lexer) lexString(pos Pos) (tokval, error) {
 			if err != nil {
 				return tokval{}, err
 			}
-			// A surrogate pair is written as two \u escapes.
 			if n := len(str); n > 0 && utf16.IsSurrogate(str[n-1]) {
 				if pair := utf16.DecodeRune(str[n-1], r); pair != unicode.ReplacementChar {
 					str[n-1] = pair
