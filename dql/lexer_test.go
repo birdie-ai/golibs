@@ -175,6 +175,27 @@ func TestLexer(t *testing.T) {
 			},
 		},
 		{
+			name:    "dash must precede a letter or digit",
+			in:      `content.pt-`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  11,
+		},
+		{
+			name:    "repeated dash",
+			in:      `content.a--b`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  10,
+		},
+		{
+			name:    "dash outside a path step",
+			in:      `LIMIT-1`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  6,
+		},
+		{
 			name:    "unexpected character",
 			in:      `id & 1`,
 			err:     errUnexpectedChar,
