@@ -3,7 +3,9 @@ package dql
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -20,6 +22,8 @@ type lexer struct {
 var (
 	errUnfinishedEscape = errors.New(`unfinished escape (\)`)
 	errUnknownEscapeSeq = errors.New(`unknown escape sequence`)
+	errUnfinishedString = errors.New(`unfinished string`)
+	errUnexpectedChar   = errors.New(`unexpected character`)
 )
 
 func newlexer(in string) *lexer {
@@ -103,7 +107,11 @@ func (l *lexer) next() (tokval, error) {
 		if unicode.IsDigit(r) {
 			return l.lexNumber(r, curpos), nil
 		}
-		panic(fmt.Sprintf("%c", r))
+		return tokval{}, Error{
+			err:    fmt.Errorf("%w: %q", errUnexpectedChar, r),
+			Line:   curpos.Line,
+			Column: curpos.Column,
+		}
 	}
 }
 
@@ -116,7 +124,8 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 		if r == eof {
 			break
 		}
-		if !unicode.IsLetter(r) && r != '_' && !unicode.IsDigit(r) {
+		// '-' allows BCP 47 language tags as path steps, such as content.pt-BR.
+		if !unicode.IsLetter(r) && r != '_' && r != '-' && !unicode.IsDigit(r) {
 			break
 		}
 		l.eat(r, width)
@@ -148,49 +157,86 @@ func (l *lexer) lexNumber(r rune, pos Pos) tokval {
 	return newtokat(numberToken, string(number), pos)
 }
 
+// lexString accepts the JSON escapes, so strings written by the encoder (json.Marshal) parse back.
 func (l *lexer) lexString(pos Pos) (tokval, error) {
 	str := make([]rune, 0, 64)
-	var escaped bool
 	for {
-		r, width := l.peek()
-		if r == eof {
-			break
-		}
-		if !escaped && r == '"' {
-			l.eat(r, width)
-			break
-		}
-		if escaped {
-			switch r {
-			case '\\':
-			default:
-				return tokval{}, Error{
-					err:    fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r),
-					Line:   l.line,
-					Column: l.col,
-				}
+		r := l.nextRune()
+		switch r {
+		case eof:
+			return tokval{}, l.errorf(errUnfinishedString)
+		case '"':
+			return tokval{Type: stringToken, Value: string(str), Pos: pos}, nil
+		case '\\':
+			r, err := l.lexEscape()
+			if err != nil {
+				return tokval{}, err
 			}
-		}
-		escaped = !escaped && r == '\\'
-		if escaped {
-			l.eat(r, width)
-			continue
-		}
-		l.eat(r, width)
-		str = append(str, r)
-	}
-	if escaped {
-		return tokval{}, Error{
-			err:    errUnfinishedEscape,
-			Line:   l.line,
-			Column: l.col,
+			str = append(str, r)
+		default:
+			str = append(str, r)
 		}
 	}
-	return tokval{
-		Type:  stringToken,
-		Value: string(str),
-		Pos:   pos,
-	}, nil
+}
+
+func (l *lexer) lexEscape() (rune, error) {
+	r := l.nextRune()
+	switch r {
+	case eof:
+		return 0, l.errorf(errUnfinishedEscape)
+	case '"', '\\', '/':
+		return r, nil
+	case 'b':
+		return '\b', nil
+	case 'f':
+		return '\f', nil
+	case 'n':
+		return '\n', nil
+	case 'r':
+		return '\r', nil
+	case 't':
+		return '\t', nil
+	case 'u':
+		r, err := l.lexHex4()
+		if err != nil {
+			return 0, err
+		}
+		if !utf16.IsSurrogate(r) {
+			return r, nil
+		}
+		// A surrogate pair is written as two \u escapes; a lone surrogate becomes U+FFFD, as in encoding/json.
+		if l.pos+1 < len(l.in) && l.in[l.pos] == '\\' && l.in[l.pos+1] == 'u' {
+			l.nextRune()
+			l.nextRune()
+			r2, err := l.lexHex4()
+			if err != nil {
+				return 0, err
+			}
+			return utf16.DecodeRune(r, r2), nil
+		}
+		return unicode.ReplacementChar, nil
+	default:
+		return 0, l.errorf(fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r))
+	}
+}
+
+func (l *lexer) lexHex4() (rune, error) {
+	if l.pos+4 > len(l.in) {
+		return 0, l.errorf(errUnfinishedEscape)
+	}
+	hex := string(l.in[l.pos : l.pos+4])
+	v, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil {
+		return 0, l.errorf(fmt.Errorf("%w: \\u%s", errUnknownEscapeSeq, hex))
+	}
+	for range 4 {
+		l.nextRune()
+	}
+	return rune(v), nil
+}
+
+func (l *lexer) errorf(err error) Error {
+	return Error{err: err, Line: l.line, Column: l.col}
 }
 
 func (l *lexer) peek() (rune, int) {

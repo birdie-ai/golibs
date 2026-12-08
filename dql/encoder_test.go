@@ -434,3 +434,29 @@ func TestEncoder(t *testing.T) {
 		})
 	}
 }
+
+func TestEncoderRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	// Strings are encoded with json.Marshal, so every JSON escape it emits must parse back.
+	for _, in := range []string{
+		`SEARCH test content.pt-BR WHERE {"$and":[{"content.pt-BR":"a \"quoted\" <b> & c\nd \\ é 😀"}]};`,
+		`SEARCH test WHERE {"$and":[{"text":"line\u2028sep\ttab"}]};`,
+	} {
+		want, err := dql.Parse(in)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", in, err)
+		}
+		var buf bytes.Buffer
+		if err := dql.NewEncoder(&buf).Encode(want); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dql.Parse(buf.String())
+		if err != nil {
+			t.Fatalf("parsing encoded %s: %v", buf.String(), err)
+		}
+		if diff := cmp.Diff(got, want); diff != "" {
+			t.Fatalf("encoded %s: %s", buf.String(), diff)
+		}
+	}
+}

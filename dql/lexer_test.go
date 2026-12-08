@@ -138,6 +138,62 @@ func TestLexer(t *testing.T) {
 				token(eofToken, "", 407, 18, 3),
 			},
 		},
+		{
+			name: "ident with BCP 47 language tag",
+			in:   `content.pt-BR`,
+			out: tokvals{
+				token(identToken, "content", 0, 0, 1),
+				token(dotToken, ".", 7, 0, 8),
+				token(identToken, "pt-BR", 8, 0, 9),
+				token(eofToken, "", 13, 0, 14),
+			},
+		},
+		{
+			name: "string with JSON escapes",
+			in:   `"\" \\ \/ \b \f \n \r \t \u003c\u00e9"`,
+			out: tokvals{
+				token(stringToken, "\" \\ / \b \f \n \r \t <\u00e9", 0, 0, 1),
+				token(eofToken, "", 38, 0, 39),
+			},
+		},
+		{
+			name: "string with surrogate pair and lone surrogate",
+			in:   `"\ud83d\ude00 \ud83d"`,
+			out: tokvals{
+				token(stringToken, "\U0001F600 \uFFFD", 0, 0, 1),
+				token(eofToken, "", 21, 0, 22),
+			},
+		},
+		{
+			name: "unexpected character",
+			in:   `id & 1`,
+			err:  errUnexpectedChar,
+		},
+		{
+			name: "unfinished string",
+			in:   `"abc`,
+			err:  errUnfinishedString,
+		},
+		{
+			name: "unfinished escape",
+			in:   `"abc\`,
+			err:  errUnfinishedEscape,
+		},
+		{
+			name: "unknown escape",
+			in:   `"\x"`,
+			err:  errUnknownEscapeSeq,
+		},
+		{
+			name: "invalid unicode escape",
+			in:   `"\u12g4"`,
+			err:  errUnknownEscapeSeq,
+		},
+		{
+			name: "short unicode escape",
+			in:   `"\u12"`,
+			err:  errUnfinishedEscape,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newlexer(tc.in)
@@ -147,7 +203,7 @@ func TestLexer(t *testing.T) {
 				tok, err := l.Next()
 				errs = append(errs, err)
 				got = append(got, tok)
-				if tok.Type == eofToken {
+				if err != nil || tok.Type == eofToken {
 					break
 				}
 			}
