@@ -205,14 +205,15 @@ func (l *lexer) lexEscape() (rune, error) {
 			return r, nil
 		}
 		// A surrogate pair is written as two \u escapes; a lone surrogate becomes U+FFFD, as in encoding/json.
-		if l.pos+1 < len(l.in) && l.in[l.pos] == '\\' && l.in[l.pos+1] == 'u' {
+		if r < 0xDC00 && l.pos+1 < len(l.in) && l.in[l.pos] == '\\' && l.in[l.pos+1] == 'u' {
+			pos, line, col := l.pos, l.line, l.col
 			l.nextRune()
 			l.nextRune()
-			r2, err := l.lexHex4()
-			if err != nil {
-				return 0, err
+			if r2, err := l.lexHex4(); err == nil && r2 >= 0xDC00 && r2 < 0xE000 {
+				return utf16.DecodeRune(r, r2), nil
 			}
-			return utf16.DecodeRune(r, r2), nil
+			// Not a low surrogate: rewind so the next escape is lexed on its own.
+			l.pos, l.line, l.col = pos, line, col
 		}
 		return unicode.ReplacementChar, nil
 	default:

@@ -165,6 +165,14 @@ func TestLexer(t *testing.T) {
 			},
 		},
 		{
+			name: "lone surrogate keeps the following escape",
+			in:   "\"\\udc00\\u0041\\ud83d\\u0042\"",
+			out: tokvals{
+				token(stringToken, "�A�B", 0, 0, 1),
+				token(eofToken, "", 26, 0, 27),
+			},
+		},
+		{
 			name: "unexpected character",
 			in:   `id & 1`,
 			err:  errUnexpectedChar,
