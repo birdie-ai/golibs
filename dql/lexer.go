@@ -189,6 +189,7 @@ func (l *lexer) lexString(pos Pos) (tokval, error) {
 }
 
 func (l *lexer) lexEscape() (rune, error) {
+	line, col := l.line, l.col
 	r := l.nextRune()
 	switch r {
 	case '"', '\\', '/':
@@ -208,14 +209,14 @@ func (l *lexer) lexEscape() (rune, error) {
 	case eof:
 		return 0, Error{
 			err:    errUnfinishedEscape,
-			Line:   l.line,
-			Column: l.col,
+			Line:   line,
+			Column: col,
 		}
 	default:
 		return 0, Error{
-			err:    fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r),
-			Line:   l.line,
-			Column: l.col,
+			err:    fmt.Errorf("%w: %q", errUnknownEscapeSeq, r),
+			Line:   line,
+			Column: col,
 		}
 	}
 }
@@ -223,6 +224,7 @@ func (l *lexer) lexEscape() (rune, error) {
 func (l *lexer) lexHex4() (rune, error) {
 	var v rune
 	for range 4 {
+		line, col := l.line, l.col
 		r := l.nextRune()
 		switch {
 		case r >= '0' && r <= '9':
@@ -234,14 +236,14 @@ func (l *lexer) lexHex4() (rune, error) {
 		case r == eof:
 			return 0, Error{
 				err:    errUnfinishedEscape,
-				Line:   l.line,
-				Column: l.col,
+				Line:   line,
+				Column: col,
 			}
 		default:
 			return 0, Error{
 				err:    fmt.Errorf("%w: \\u with %q", errUnknownEscapeSeq, r),
-				Line:   l.line,
-				Column: l.col,
+				Line:   line,
+				Column: col,
 			}
 		}
 	}

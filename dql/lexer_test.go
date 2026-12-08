@@ -15,6 +15,8 @@ func TestLexer(t *testing.T) {
 		in   string
 		out  tokvals
 		err  error
+		// errLine and errCol are the position the error reports.
+		errLine, errCol int
 	}
 
 	for _, tc := range []testcase{
@@ -173,34 +175,53 @@ func TestLexer(t *testing.T) {
 			},
 		},
 		{
-			name: "unexpected character",
-			in:   `id & 1`,
-			err:  errUnexpectedChar,
+			name:    "unexpected character",
+			in:      `id & 1`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  4,
 		},
 		{
-			name: "unfinished string",
-			in:   `"abc`,
-			err:  errUnfinishedString,
+			name:    "unfinished string",
+			in:      `"abc`,
+			err:     errUnfinishedString,
+			errLine: 0,
+			errCol:  5,
 		},
 		{
-			name: "unfinished escape",
-			in:   `"abc\`,
-			err:  errUnfinishedEscape,
+			name:    "unfinished escape",
+			in:      `"abc\`,
+			err:     errUnfinishedEscape,
+			errLine: 0,
+			errCol:  6,
 		},
 		{
-			name: "unknown escape",
-			in:   `"\x"`,
-			err:  errUnknownEscapeSeq,
+			name:    "unknown escape",
+			in:      `"\x"`,
+			err:     errUnknownEscapeSeq,
+			errLine: 0,
+			errCol:  3,
 		},
 		{
-			name: "invalid unicode escape",
-			in:   `"\u12g4"`,
-			err:  errUnknownEscapeSeq,
+			name:    "invalid unicode escape",
+			in:      `"\u12g4"`,
+			err:     errUnknownEscapeSeq,
+			errLine: 0,
+			errCol:  6,
 		},
 		{
-			name: "short unicode escape",
-			in:   `"\u12`,
-			err:  errUnfinishedEscape,
+			name:    "short unicode escape",
+			in:      `"\u12`,
+			err:     errUnfinishedEscape,
+			errLine: 0,
+			errCol:  6,
+		},
+		{
+			name:    "escaped newline",
+			in:      "\"\\\n\"",
+			err:     errUnknownEscapeSeq,
+			errLine: 0,
+			errCol:  3,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,6 +240,13 @@ func TestLexer(t *testing.T) {
 				t.Fatalf("unexpected err[%v], want[%v]", goterr, tc.err)
 			}
 			if tc.err != nil {
+				var lexErr Error
+				if !errors.As(errors.Join(errs...), &lexErr) {
+					t.Fatalf("err[%v] is not an Error", errors.Join(errs...))
+				}
+				if lexErr.Line != tc.errLine || lexErr.Column != tc.errCol {
+					t.Fatalf("err at %d:%d, want %d:%d", lexErr.Line, lexErr.Column, tc.errLine, tc.errCol)
+				}
 				return
 			}
 			if diff := cmp.Diff(got, tc.out); diff != "" {
