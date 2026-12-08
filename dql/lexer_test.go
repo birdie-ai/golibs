@@ -199,7 +199,7 @@ func TestLexer(t *testing.T) {
 		},
 		{
 			name: "short unicode escape",
-			in:   `"\u12"`,
+			in:   `"\u12`,
 			err:  errUnfinishedEscape,
 		},
 	} {

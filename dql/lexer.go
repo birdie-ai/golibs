@@ -3,7 +3,6 @@ package dql
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -164,13 +163,25 @@ func (l *lexer) lexString(pos Pos) (tokval, error) {
 		r := l.nextRune()
 		switch r {
 		case eof:
-			return tokval{}, l.errorf(errUnfinishedString)
+			return tokval{}, Error{
+				err:    errUnfinishedString,
+				Line:   l.line,
+				Column: l.col,
+			}
 		case '"':
+			// A lone surrogate left in str becomes U+FFFD here, as in encoding/json.
 			return tokval{Type: stringToken, Value: string(str), Pos: pos}, nil
 		case '\\':
 			r, err := l.lexEscape()
 			if err != nil {
 				return tokval{}, err
+			}
+			// A surrogate pair is written as two \u escapes.
+			if n := len(str); n > 0 && utf16.IsSurrogate(str[n-1]) {
+				if pair := utf16.DecodeRune(str[n-1], r); pair != unicode.ReplacementChar {
+					str[n-1] = pair
+					continue
+				}
 			}
 			str = append(str, r)
 		default:
@@ -182,8 +193,6 @@ func (l *lexer) lexString(pos Pos) (tokval, error) {
 func (l *lexer) lexEscape() (rune, error) {
 	r := l.nextRune()
 	switch r {
-	case eof:
-		return 0, l.errorf(errUnfinishedEscape)
 	case '"', '\\', '/':
 		return r, nil
 	case 'b':
@@ -197,47 +206,48 @@ func (l *lexer) lexEscape() (rune, error) {
 	case 't':
 		return '\t', nil
 	case 'u':
-		r, err := l.lexHex4()
-		if err != nil {
-			return 0, err
+		return l.lexHex4()
+	case eof:
+		return 0, Error{
+			err:    errUnfinishedEscape,
+			Line:   l.line,
+			Column: l.col,
 		}
-		if !utf16.IsSurrogate(r) {
-			return r, nil
-		}
-		// A surrogate pair is written as two \u escapes; a lone surrogate becomes U+FFFD, as in encoding/json.
-		if r < 0xDC00 && l.pos+1 < len(l.in) && l.in[l.pos] == '\\' && l.in[l.pos+1] == 'u' {
-			pos, line, col := l.pos, l.line, l.col
-			l.nextRune()
-			l.nextRune()
-			if r2, err := l.lexHex4(); err == nil && r2 >= 0xDC00 && r2 < 0xE000 {
-				return utf16.DecodeRune(r, r2), nil
-			}
-			// Not a low surrogate: rewind so the next escape is lexed on its own.
-			l.pos, l.line, l.col = pos, line, col
-		}
-		return unicode.ReplacementChar, nil
 	default:
-		return 0, l.errorf(fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r))
+		return 0, Error{
+			err:    fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r),
+			Line:   l.line,
+			Column: l.col,
+		}
 	}
 }
 
 func (l *lexer) lexHex4() (rune, error) {
-	if l.pos+4 > len(l.in) {
-		return 0, l.errorf(errUnfinishedEscape)
-	}
-	hex := string(l.in[l.pos : l.pos+4])
-	v, err := strconv.ParseUint(hex, 16, 32)
-	if err != nil {
-		return 0, l.errorf(fmt.Errorf("%w: \\u%s", errUnknownEscapeSeq, hex))
-	}
+	var v rune
 	for range 4 {
-		l.nextRune()
+		r := l.nextRune()
+		switch {
+		case r >= '0' && r <= '9':
+			v = v<<4 | (r - '0')
+		case r >= 'a' && r <= 'f':
+			v = v<<4 | (r - 'a' + 10)
+		case r >= 'A' && r <= 'F':
+			v = v<<4 | (r - 'A' + 10)
+		case r == eof:
+			return 0, Error{
+				err:    errUnfinishedEscape,
+				Line:   l.line,
+				Column: l.col,
+			}
+		default:
+			return 0, Error{
+				err:    fmt.Errorf("%w: \\u with %q", errUnknownEscapeSeq, r),
+				Line:   l.line,
+				Column: l.col,
+			}
+		}
 	}
-	return rune(v), nil
-}
-
-func (l *lexer) errorf(err error) Error {
-	return Error{err: err, Line: l.line, Column: l.col}
+	return v, nil
 }
 
 func (l *lexer) peek() (rune, int) {
