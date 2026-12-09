@@ -2,10 +2,11 @@ package dql
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -20,10 +21,7 @@ type lexer struct {
 
 // lexer errors
 var (
-	errUnfinishedEscape = errors.New(`unfinished escape (\)`)
-	errUnknownEscapeSeq = errors.New(`unknown escape sequence`)
-	errUnfinishedString = errors.New(`unfinished string`)
-	errUnexpectedChar   = errors.New(`unexpected character`)
+	errUnexpectedChar = errors.New(`unexpected character`)
 )
 
 func newlexer(in string) *lexer {
@@ -124,16 +122,16 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 		if r == eof {
 			break
 		}
-		if r == '-' {
-			rest := bytes.TrimLeft(l.in[l.pos:], "-")
-			if after, _ := utf8.DecodeRune(rest); !unicode.IsLetter(after) && after != '_' && !unicode.IsDigit(after) {
-				break
-			}
-		} else if !unicode.IsLetter(r) && r != '_' && !unicode.IsDigit(r) {
+		if !isIdentChar(r) {
 			break
 		}
 		l.eat(r, width)
 		ident = append(ident, r)
+	}
+	if ident[len(ident)-1] == '-' {
+		ident = ident[:len(ident)-1]
+		l.pos--
+		l.col--
 	}
 	str := string(ident)
 	if _, ok := keywords[str]; ok {
@@ -161,99 +159,61 @@ func (l *lexer) lexNumber(r rune, pos Pos) tokval {
 	return newtokat(numberToken, string(number), pos)
 }
 
-// lexString accepts the JSON escapes, so strings written by the encoder (json.Marshal) parse back.
 func (l *lexer) lexString(pos Pos) (tokval, error) {
-	str := make([]rune, 0, 64)
-	for {
-		r := l.nextRune()
-		switch r {
-		case eof:
-			return tokval{}, Error{
-				err:    errUnfinishedString,
-				Line:   l.line,
-				Column: l.col,
-			}
-		case '"':
-			// A lone surrogate left in str becomes U+FFFD here, as in encoding/json.
-			return tokval{Type: stringToken, Value: string(str), Pos: pos}, nil
-		case '\\':
-			r, err := l.lexEscape()
-			if err != nil {
-				return tokval{}, err
-			}
-			if n := len(str); n > 0 && utf16.IsSurrogate(str[n-1]) {
-				if pair := utf16.DecodeRune(str[n-1], r); pair != unicode.ReplacementChar {
-					str[n-1] = pair
-					continue
-				}
-			}
-			str = append(str, r)
-		default:
-			str = append(str, r)
+	dec := json.NewDecoder(bytes.NewReader(l.in[pos.Byte:]))
+	tok, err := dec.Token()
+	if err != nil {
+		return tokval{}, l.jsonSyntaxError(pos, l.in[pos.Byte:], err)
+	}
+	str, ok := tok.(string)
+	if !ok {
+		return tokval{}, Error{
+			err:    fmt.Errorf("%w: expected JSON string, found %T", errUnexpectedChar, tok),
+			Line:   pos.Line,
+			Column: pos.Column,
 		}
 	}
+	end := pos.Byte + int(dec.InputOffset())
+	for l.pos < end {
+		r, width := l.peek()
+		l.eat(r, width)
+	}
+	return tokval{Type: stringToken, Value: str, Pos: pos}, nil
 }
 
-func (l *lexer) lexEscape() (rune, error) {
-	line, col := l.line, l.col
-	r := l.nextRune()
-	switch r {
-	case '"', '\\', '/':
-		return r, nil
-	case 'b':
-		return '\b', nil
-	case 'f':
-		return '\f', nil
-	case 'n':
-		return '\n', nil
-	case 'r':
-		return '\r', nil
-	case 't':
-		return '\t', nil
-	case 'u':
-		return l.lexHex4()
-	case eof:
-		return 0, Error{
-			err:    errUnfinishedEscape,
-			Line:   line,
-			Column: col,
+func (l *lexer) jsonSyntaxError(pos Pos, in []byte, err error) error {
+	offset := 0
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		offset = int(syntaxErr.Offset) - 1
+		if offset < 0 {
+			offset = 0
+		} else if offset > len(in) {
+			offset = len(in)
 		}
-	default:
-		return 0, Error{
-			err:    fmt.Errorf("%w: %q", errUnknownEscapeSeq, r),
-			Line:   line,
-			Column: col,
-		}
+	} else if errors.Is(err, io.ErrUnexpectedEOF) {
+		offset = len(in)
 	}
-}
 
-func (l *lexer) lexHex4() (rune, error) {
-	var v rune
-	for range 4 {
-		line, col := l.line, l.col
-		r := l.nextRune()
-		switch {
-		case r >= '0' && r <= '9':
-			v = v<<4 | (r - '0')
-		case r >= 'a' && r <= 'f':
-			v = v<<4 | (r - 'a' + 10)
-		case r >= 'A' && r <= 'F':
-			v = v<<4 | (r - 'A' + 10)
-		case r == eof:
-			return 0, Error{
-				err:    errUnfinishedEscape,
-				Line:   line,
-				Column: col,
-			}
-		default:
-			return 0, Error{
-				err:    fmt.Errorf("%w: \\u with %q", errUnknownEscapeSeq, r),
-				Line:   line,
-				Column: col,
-			}
+	line, col := pos.Line, pos.Column
+	for i := 0; i < offset; {
+		r, width := utf8.DecodeRune(in[i:offset])
+		if width == 0 {
+			break
 		}
+		if r == '\n' {
+			line++
+			col = 0
+		} else {
+			col++
+		}
+		i += width
 	}
-	return v, nil
+	return Error{
+		err:    fmt.Errorf("%w: %w", ErrSyntax, err),
+		Line:   line,
+		Column: col,
+	}
 }
 
 func (l *lexer) peek() (rune, int) {

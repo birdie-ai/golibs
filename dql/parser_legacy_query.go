@@ -138,9 +138,7 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 	l.Eat(2)
 
 	lhs := next.Value
-	q := &QueryExpr{
-		LHS: strings.Split(lhs, "."),
-	}
+	q := &QueryExpr{}
 
 	next, err = l.Next()
 	if err != nil {
@@ -169,7 +167,11 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 			return nil, errUnexpectedToken(tok, `}`)
 		}
 		return q, nil
-	} else if next.Type == lbrackToken {
+	}
+
+	// NOTE(i4k): Every character between dots is part of the legacy field name.
+	q.LHS = strings.Split(lhs, ".")
+	if next.Type == lbrackToken {
 		l.Eat(1)
 		q.OP = In
 		var vals []Expr

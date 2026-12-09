@@ -1,6 +1,12 @@
 package dql
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 type (
 	toktype int
@@ -56,6 +62,56 @@ var keywords = map[string]struct{}{
 	"CONTEXT":  {},
 	"AND":      {},
 	"OR":       {},
+}
+
+func isIdentChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
+}
+
+func isIdent(s string) bool {
+	r, size := utf8.DecodeRuneInString(s)
+	if !unicode.IsLetter(r) {
+		return false
+	}
+	for _, r := range s[size:] {
+		if !isIdentChar(r) {
+			return false
+		}
+	}
+	return !strings.HasSuffix(s, "-")
+}
+
+func isPath(path []string) bool {
+	if len(path) == 0 || !isIdent(path[0]) {
+		return false
+	}
+	for _, step := range path[1:] {
+		if step == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func pathComponentString(s string) string {
+	if isIdent(s) {
+		return s
+	}
+	data, _ := json.Marshal(s)
+	return string(data)
+}
+
+func pathString(path []string) string {
+	if len(path) == 0 {
+		return ""
+	}
+	var str strings.Builder
+	str.WriteString(path[0])
+	for _, step := range path[1:] {
+		str.WriteByte('.')
+		str.WriteString(pathComponentString(step))
+	}
+	return str.String()
 }
 
 func (t tokval) String() string {
