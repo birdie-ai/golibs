@@ -1,6 +1,7 @@
 package dql
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"unicode"
@@ -118,15 +119,14 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 	// keywords are ident but lexically different!
 	ident := make([]rune, 1, 6)
 	ident[0] = r
-	// Only a path step (content.pt-BR) takes '-', so LIMIT-1 is not an ident.
-	pathStep := pos.Byte > 0 && l.in[pos.Byte-1] == '.'
 	for {
 		r, width := l.peek()
 		if r == eof {
 			break
 		}
-		if r == '-' && pathStep {
-			if after, _ := utf8.DecodeRune(l.in[l.pos+width:]); !unicode.IsLetter(after) && !unicode.IsDigit(after) {
+		if r == '-' {
+			rest := bytes.TrimLeft(l.in[l.pos:], "-")
+			if after, _ := utf8.DecodeRune(rest); !unicode.IsLetter(after) && after != '_' && !unicode.IsDigit(after) {
 				break
 			}
 		} else if !unicode.IsLetter(r) && r != '_' && !unicode.IsDigit(r) {

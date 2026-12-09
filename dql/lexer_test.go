@@ -151,6 +151,18 @@ func TestLexer(t *testing.T) {
 			},
 		},
 		{
+			name: "dashed idents",
+			in:   `SEARCH some-dashed-entity a--b_c LIMIT 100`,
+			out: tokvals{
+				token(keywordToken, "SEARCH", 0, 0, 1),
+				token(identToken, "some-dashed-entity", 7, 0, 8),
+				token(identToken, "a--b_c", 26, 0, 27),
+				token(keywordToken, "LIMIT", 33, 0, 34),
+				token(numberToken, "100", 39, 0, 40),
+				token(eofToken, "", 42, 0, 43),
+			},
+		},
+		{
 			name: "string with JSON escapes",
 			in:   `"\" \\ \/ \b \f \n \r \t \u003c\u00e9"`,
 			out: tokvals{
@@ -182,18 +194,11 @@ func TestLexer(t *testing.T) {
 			errCol:  11,
 		},
 		{
-			name:    "repeated dash",
-			in:      `content.a--b`,
+			name:    "ident must not end with dash",
+			in:      `some-entity- `,
 			err:     errUnexpectedChar,
 			errLine: 0,
-			errCol:  10,
-		},
-		{
-			name:    "dash outside a path step",
-			in:      `LIMIT-1`,
-			err:     errUnexpectedChar,
-			errLine: 0,
-			errCol:  6,
+			errCol:  12,
 		},
 		{
 			name:    "unexpected character",
