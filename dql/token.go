@@ -64,27 +64,25 @@ var keywords = map[string]struct{}{
 	"OR":       {},
 }
 
+func isIdentStart(r rune) bool {
+	return r == '_' || unicode.IsLetter(r)
+}
+
+func isIdentChar(r rune) bool {
+	return isIdentStart(r) || unicode.IsDigit(r) || r == '-'
+}
+
 func isIdent(s string) bool {
-	data := []byte(s)
-	r, size := utf8.DecodeRune(data)
-	if r == utf8.RuneError || size == 0 || !unicode.IsLetter(r) {
+	r, size := utf8.DecodeRuneInString(s)
+	if !isIdentStart(r) {
 		return false
 	}
-
-	data = data[size:]
-	dashtrailer := false
-	for len(data) > 0 {
-		r, size = utf8.DecodeRune(data)
-		if r == utf8.RuneError || size == 0 {
+	for _, r := range s[size:] {
+		if !isIdentChar(r) {
 			return false
 		}
-		if r != '_' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return false
-		}
-		dashtrailer = r == '-'
-		data = data[size:]
 	}
-	return !dashtrailer
+	return !strings.HasSuffix(s, "-")
 }
 
 func isPath(path []string) bool {

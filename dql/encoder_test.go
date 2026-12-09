@@ -460,3 +460,35 @@ func TestEncoderRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestPathStepSpelling(t *testing.T) {
+	t.Parallel()
+
+	const src = `AS _result SEARCH _items _id, content._id, content.   spaced, content."123"
+		WHERE _details._id = 1 AND content."123" = 2
+		ORDER BY content.   spaced, content._id, content."123";
+		SEARCH items WHERE {"$and":[{"$exists":"content.   spaced"}]};`
+	const want = `AS _result SEARCH _items _id,content._id,content.spaced,content."123"` +
+		` WHERE {"$and":[{"_details._id":{"$eq":1}},{"content.\"123\"":{"$eq":2}}]}` +
+		` ORDER BY content.spaced ASC,content._id ASC,content."123" ASC;` +
+		`SEARCH items WHERE {"$and":[{"$exists":"content.spaced"}]};`
+
+	prog, err := dql.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := dql.NewEncoder(&buf).Encode(prog); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != want {
+		t.Fatalf("encoded %q, want %q", got, want)
+	}
+	decoded, err := dql.Parse(buf.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(prog, decoded); diff != "" {
+		t.Fatal(diff)
+	}
+}

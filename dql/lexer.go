@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"unicode"
 	"unicode/utf8"
 )
@@ -98,7 +99,7 @@ func (l *lexer) next() (tokval, error) {
 	case '"':
 		return l.lexString(curpos)
 	default:
-		if unicode.IsLetter(r) {
+		if isIdentStart(r) {
 			return l.lexIdent(r, curpos), nil
 		}
 		if unicode.IsDigit(r) {
@@ -121,7 +122,7 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 		if r == eof {
 			break
 		}
-		if !unicode.IsLetter(r) && r != '_' && r != '-' && !unicode.IsDigit(r) {
+		if !isIdentChar(r) {
 			break
 		}
 		l.eat(r, width)
@@ -190,6 +191,8 @@ func (l *lexer) jsonSyntaxError(pos Pos, in []byte, err error) error {
 		} else if offset > len(in) {
 			offset = len(in)
 		}
+	} else if errors.Is(err, io.ErrUnexpectedEOF) {
+		offset = len(in)
 	}
 
 	line, col := pos.Line, pos.Column

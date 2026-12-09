@@ -815,6 +815,39 @@ func TestParser(t *testing.T) {
 	}
 }
 
+func TestUnquotedNumericPathSteps(t *testing.T) {
+	t.Parallel()
+
+	type testcase struct {
+		name string
+		in   string
+	}
+	for _, tc := range []testcase{
+		{
+			name: "numeric projection step",
+			in:   `SEARCH items content.123;`,
+		},
+		{
+			name: "numeric predicate step",
+			in:   `SEARCH items WHERE content.123 = 1;`,
+		},
+		{
+			name: "numeric legacy predicate step",
+			in:   `SEARCH items WHERE {"$and":[{"content.123":1}]};`,
+		},
+		{
+			name: "numeric sort step",
+			in:   `SEARCH items ORDER BY content.123;`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := dql.Parse(tc.in); err == nil {
+				t.Fatalf("expected parse error for %q", tc.in)
+			}
+		})
+	}
+}
+
 func TestReturn(t *testing.T) {
 	type testcase struct {
 		name string
