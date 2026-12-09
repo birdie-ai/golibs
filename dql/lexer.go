@@ -99,7 +99,7 @@ func (l *lexer) next() (tokval, error) {
 	case '"':
 		return l.lexString(curpos)
 	default:
-		if isIdentStart(r) {
+		if unicode.IsLetter(r) {
 			return l.lexIdent(r, curpos), nil
 		}
 		if unicode.IsDigit(r) {

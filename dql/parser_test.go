@@ -219,6 +219,38 @@ func TestParser(t *testing.T) {
 			},
 		},
 		{
+			name: "native WHERE with space in unquoted path step",
+			in:   `SEARCH orders WHERE custom_fields.my field = 1;`,
+			err:  dql.ErrSyntax,
+		},
+		{
+			name: "projection with space in unquoted path step",
+			in:   `SEARCH orders custom_fields.my field;`,
+			err:  dql.ErrSyntax,
+		},
+		{
+			name: "legacy WHERE with literal quotes in field name",
+			in:   `SEARCH orders WHERE {"$and":[{"custom_fields.\"my field\"":1}]};`,
+			out: dql.Program{
+				Stmts: dql.Stmts{
+					{
+						Op:     dql.SEARCH,
+						Entity: "orders",
+						Where: &dql.QueryExpr{
+							Type: dql.AND,
+							Children: []*dql.QueryExpr{
+								{
+									LHS: dql.Path("custom_fields", `"my field"`),
+									OP:  dql.Eq,
+									RHS: dql.NewNumberExpr(1),
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			name: "stmt with single $and using object",
 			in:   `SEARCH feedbacks id WHERE {"$and": {"id": 1}};`,
 			out: dql.Program{
@@ -815,7 +847,7 @@ func TestParser(t *testing.T) {
 	}
 }
 
-func TestUnquotedNumericPathSteps(t *testing.T) {
+func TestInvalidIdentifiers(t *testing.T) {
 	t.Parallel()
 
 	type testcase struct {
@@ -832,12 +864,32 @@ func TestUnquotedNumericPathSteps(t *testing.T) {
 			in:   `SEARCH items WHERE content.123 = 1;`,
 		},
 		{
-			name: "numeric legacy predicate step",
-			in:   `SEARCH items WHERE {"$and":[{"content.123":1}]};`,
-		},
-		{
 			name: "numeric sort step",
 			in:   `SEARCH items ORDER BY content.123;`,
+		},
+		{
+			name: "leading underscore in alias",
+			in:   `AS _result SEARCH items;`,
+		},
+		{
+			name: "leading underscore in entity",
+			in:   `SEARCH _items;`,
+		},
+		{
+			name: "leading underscore in projection root",
+			in:   `SEARCH items _id;`,
+		},
+		{
+			name: "leading underscore in predicate root",
+			in:   `SEARCH items WHERE _id = 1;`,
+		},
+		{
+			name: "leading underscore in projection step",
+			in:   `SEARCH items content._id;`,
+		},
+		{
+			name: "leading underscore in predicate step",
+			in:   `SEARCH items WHERE content._id = 1;`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

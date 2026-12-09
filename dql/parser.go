@@ -500,22 +500,6 @@ func parseStaticPath(l *lexer) (StaticPath, error) {
 	return path, nil
 }
 
-func parsePathString(s string) (StaticPath, error) {
-	l := newlexer(s)
-	path, err := parseStaticPath(l)
-	if err != nil {
-		return nil, err
-	}
-	tok, err := l.Next()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Type != eofToken {
-		return nil, errUnexpectedToken(tok, `EOF`)
-	}
-	return path, nil
-}
-
 func parsePathStep(l *lexer) (string, error) {
 	tok, err := l.Next()
 	if err != nil {

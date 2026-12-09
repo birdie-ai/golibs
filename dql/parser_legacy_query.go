@@ -1,6 +1,9 @@
 package dql
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 var clauseMap = map[string]QueryType{
 	"$and": AND,
@@ -136,12 +139,6 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 
 	lhs := next.Value
 	q := &QueryExpr{}
-	if _, ok := unaryOpMap[lhs]; !ok {
-		q.LHS, err = parsePathString(lhs)
-		if err != nil {
-			return nil, tokerr(next, "%w: invalid field path %q", ErrSyntax, lhs)
-		}
-	}
 
 	next, err = l.Next()
 	if err != nil {
@@ -158,10 +155,7 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 		if next.Type != stringToken {
 			return nil, errUnexpectedToken(next, `STRING`)
 		}
-		q.LHS, err = parsePathString(next.Value)
-		if err != nil {
-			return nil, tokerr(next, "%w: invalid field path %q", ErrSyntax, next.Value)
-		}
+		q.LHS = strings.Split(next.Value, ".")
 		q.OP = op
 		l.Eat(1)
 
@@ -173,7 +167,11 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 			return nil, errUnexpectedToken(tok, `}`)
 		}
 		return q, nil
-	} else if next.Type == lbrackToken {
+	}
+
+	// NOTE(i4k): Every character between dots is part of the legacy field name.
+	q.LHS = strings.Split(lhs, ".")
+	if next.Type == lbrackToken {
 		l.Eat(1)
 		q.OP = In
 		var vals []Expr

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type (
@@ -233,9 +234,10 @@ func (e *Encoder) queryExpr(q *QueryExpr, retfield bool) error {
 }
 
 func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
-	if !isPath(q.LHS) {
-		return fmt.Errorf("%w: invalid field path %q", ErrMalformedStmt, StaticPath(q.LHS).String())
+	if len(q.LHS) == 0 {
+		return fmt.Errorf("%w: cannot encode %q as a legacy field path", ErrMalformedStmt, []string(q.LHS))
 	}
+	field := strings.Join(q.LHS, ".")
 	err := e.emit("{")
 	if err != nil {
 		return err
@@ -252,12 +254,12 @@ func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
 		if err != nil {
 			return err
 		}
-		err = e.json(StaticPath(q.LHS).String())
+		err = e.json(field)
 		if err != nil {
 			return err
 		}
 	case Eq, In, Match:
-		err = e.json(StaticPath(q.LHS).String())
+		err = e.json(field)
 		if err != nil {
 			return err
 		}
@@ -282,7 +284,7 @@ func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
 			return err
 		}
 	case Range:
-		err = e.json(StaticPath(q.LHS).String())
+		err = e.json(field)
 		if err != nil {
 			return err
 		}

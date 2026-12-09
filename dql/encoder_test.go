@@ -20,6 +20,12 @@ func TestEncoder(t *testing.T) {
 		err    error
 	}
 
+	dotted, err := dql.Parse(`SEARCH items WHERE content."a.b" = 1;
+		SEARCH items WHERE content.a.b = 2 OR content."a.b" = 3;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []testcase{
 		{
 			name: "empty program",
@@ -91,6 +97,19 @@ func TestEncoder(t *testing.T) {
 			shape: `SEARCH test WHERE {"text":{"$eq":$1}};`,
 			values: []dql.Expr{
 				dql.NewStringExpr("test"),
+			},
+		},
+		{
+			name: "legacy WHERE for dotted path steps",
+			in:   dotted,
+			out: `SEARCH items WHERE {"content.a.b":{"$eq":1}};` +
+				`SEARCH items WHERE {"$or":[{"content.a.b":{"$eq":2}},{"content.a.b":{"$eq":3}}]};`,
+			shape: `SEARCH items WHERE {"content.a.b":{"$eq":$1}};` +
+				`SEARCH items WHERE {"$or":[{"content.a.b":{"$eq":$2}},{"content.a.b":{"$eq":$3}}]};`,
+			values: []dql.Expr{
+				dql.NewNumberExpr(1),
+				dql.NewNumberExpr(2),
+				dql.NewNumberExpr(3),
 			},
 		},
 		{
@@ -239,21 +258,21 @@ func TestEncoder(t *testing.T) {
 			},
 		},
 		{
-			name: "stmt with $exists predicate",
+			name: "stmt with $exists over a dotted path step",
 			in: dql.Program{
 				Stmts: dql.Stmts{
 					{
 						Op:     dql.SEARCH,
 						Entity: "test",
 						Where: &dql.QueryExpr{
-							LHS: dql.Path("some", "field"),
+							LHS: dql.Path("content", "a.b"),
 							OP:  dql.Exists,
 						},
 					},
 				},
 			},
-			out:   `SEARCH test WHERE {"$exists":"some.field"};`,
-			shape: `SEARCH test WHERE {"$exists":"some.field"};`,
+			out:   `SEARCH test WHERE {"$exists":"content.a.b"};`,
+			shape: `SEARCH test WHERE {"$exists":"content.a.b"};`,
 		},
 		{
 			name: "stmt with $missing predicate",
@@ -464,14 +483,14 @@ func TestEncoderRoundTrip(t *testing.T) {
 func TestPathStepSpelling(t *testing.T) {
 	t.Parallel()
 
-	const src = `AS _result SEARCH _items _id, content._id, content.   spaced, content."123"
-		WHERE _details._id = 1 AND content."123" = 2
-		ORDER BY content.   spaced, content._id, content."123";
+	const src = `SEARCH items content."_id", content.   spaced, content."123"
+		WHERE content."_id" = 1 AND content."123" = 2
+		ORDER BY content.   spaced, content."_id", content."123";
 		SEARCH items WHERE {"$and":[{"$exists":"content.   spaced"}]};`
-	const want = `AS _result SEARCH _items _id,content._id,content.spaced,content."123"` +
-		` WHERE {"$and":[{"_details._id":{"$eq":1}},{"content.\"123\"":{"$eq":2}}]}` +
-		` ORDER BY content.spaced ASC,content._id ASC,content."123" ASC;` +
-		`SEARCH items WHERE {"$and":[{"$exists":"content.spaced"}]};`
+	const want = `SEARCH items content."_id",content.spaced,content."123"` +
+		` WHERE {"$and":[{"content._id":{"$eq":1}},{"content.123":{"$eq":2}}]}` +
+		` ORDER BY content.spaced ASC,content."_id" ASC,content."123" ASC;` +
+		`SEARCH items WHERE {"$and":[{"$exists":"content.   spaced"}]};`
 
 	prog, err := dql.Parse(src)
 	if err != nil {

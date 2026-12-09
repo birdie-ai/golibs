@@ -64,17 +64,13 @@ var keywords = map[string]struct{}{
 	"OR":       {},
 }
 
-func isIdentStart(r rune) bool {
-	return r == '_' || unicode.IsLetter(r)
-}
-
 func isIdentChar(r rune) bool {
-	return isIdentStart(r) || unicode.IsDigit(r) || r == '-'
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
 }
 
 func isIdent(s string) bool {
 	r, size := utf8.DecodeRuneInString(s)
-	if !isIdentStart(r) {
+	if !unicode.IsLetter(r) {
 		return false
 	}
 	for _, r := range s[size:] {
