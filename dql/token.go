@@ -1,6 +1,12 @@
 package dql
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 type (
 	toktype int
@@ -56,6 +62,62 @@ var keywords = map[string]struct{}{
 	"CONTEXT":  {},
 	"AND":      {},
 	"OR":       {},
+}
+
+func isIdent(s string) bool {
+	data := []byte(s)
+	r, size := utf8.DecodeRune(data)
+	if r == utf8.RuneError || size == 0 || !unicode.IsLetter(r) {
+		return false
+	}
+
+	data = data[size:]
+	dashtrailer := false
+	for len(data) > 0 {
+		r, size = utf8.DecodeRune(data)
+		if r == utf8.RuneError || size == 0 {
+			return false
+		}
+		if r != '_' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+		dashtrailer = r == '-'
+		data = data[size:]
+	}
+	return !dashtrailer
+}
+
+func isPath(path []string) bool {
+	if len(path) == 0 || !isIdent(path[0]) {
+		return false
+	}
+	for _, step := range path[1:] {
+		if step == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func pathComponentString(s string) string {
+	if isIdent(s) {
+		return s
+	}
+	data, _ := json.Marshal(s)
+	return string(data)
+}
+
+func pathString(path []string) string {
+	if len(path) == 0 {
+		return ""
+	}
+	var str strings.Builder
+	str.WriteString(path[0])
+	for _, step := range path[1:] {
+		str.WriteByte('.')
+		str.WriteString(pathComponentString(step))
+	}
+	return str.String()
 }
 
 func (t tokval) String() string {

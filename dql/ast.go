@@ -1,9 +1,6 @@
 package dql
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 type (
 	// Program is the parsed script.
@@ -287,4 +284,4 @@ func (s Sort) String() string {
 	}
 }
 
-func (p StaticPath) String() string { return strings.Join(p, ".") }
+func (p StaticPath) String() string { return pathString(p) }

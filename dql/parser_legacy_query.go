@@ -1,9 +1,6 @@
 package dql
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 var clauseMap = map[string]QueryType{
 	"$and": AND,
@@ -138,8 +135,12 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 	l.Eat(2)
 
 	lhs := next.Value
-	q := &QueryExpr{
-		LHS: strings.Split(lhs, "."),
+	q := &QueryExpr{}
+	if _, ok := unaryOpMap[lhs]; !ok {
+		q.LHS, err = parsePathString(lhs)
+		if err != nil {
+			return nil, tokerr(next, "%w: invalid field path %q", ErrSyntax, lhs)
+		}
 	}
 
 	next, err = l.Next()
@@ -157,7 +158,10 @@ func parseLegacyPredicate(l *lexer) (*QueryExpr, error) {
 		if next.Type != stringToken {
 			return nil, errUnexpectedToken(next, `STRING`)
 		}
-		q.LHS = strings.Split(next.Value, ".")
+		q.LHS, err = parsePathString(next.Value)
+		if err != nil {
+			return nil, tokerr(next, "%w: invalid field path %q", ErrSyntax, next.Value)
+		}
 		q.OP = op
 		l.Eat(1)
 

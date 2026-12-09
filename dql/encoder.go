@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 type (
@@ -99,19 +98,19 @@ func validateStmt(s Stmt) error {
 	}
 	if s.Entity == "" {
 		errs = append(errs, ErrMissingEntity)
+	} else if !isIdent(s.Entity) {
+		errs = append(errs, fmt.Errorf("%w: entity must be an IDENT but found %q", ErrMalformedStmt, s.Entity))
+	} else if _, ok := keywords[s.Entity]; ok {
+		errs = append(errs, fmt.Errorf("%w: entity must be an IDENT but found Keyword", ErrMalformedStmt))
 	}
 	if s.Op != PAGINATE && s.Context != nil {
 		errs = append(errs, fmt.Errorf(`%w: only PAGINATE stmts support CONTEXT clause`, ErrMalformedStmt))
 	}
 	if s.Name != "" {
-		l := newlexer(s.Name)
-		tok, err := l.Next()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%w: validating statement name: %s", err, s.Name))
-		} else {
-			if tok.Type != identToken {
-				errs = append(errs, fmt.Errorf("statement name must be an IDENT but found %v", tok.Type))
-			}
+		if !isIdent(s.Name) {
+			errs = append(errs, fmt.Errorf("statement name must be an IDENT but found %q", s.Name))
+		} else if _, ok := keywords[s.Name]; ok {
+			errs = append(errs, fmt.Errorf("statement name must be an IDENT but found Keyword"))
 		}
 	}
 	return errors.Join(errs...)
@@ -234,6 +233,9 @@ func (e *Encoder) queryExpr(q *QueryExpr, retfield bool) error {
 }
 
 func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
+	if !isPath(q.LHS) {
+		return fmt.Errorf("%w: invalid field path %q", ErrMalformedStmt, StaticPath(q.LHS).String())
+	}
 	err := e.emit("{")
 	if err != nil {
 		return err
@@ -250,12 +252,12 @@ func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
 		if err != nil {
 			return err
 		}
-		err = e.json(strings.Join(q.LHS, "."))
+		err = e.json(StaticPath(q.LHS).String())
 		if err != nil {
 			return err
 		}
 	case Eq, In, Match:
-		err = e.json(strings.Join(q.LHS, "."))
+		err = e.json(StaticPath(q.LHS).String())
 		if err != nil {
 			return err
 		}
@@ -280,7 +282,7 @@ func (e *Encoder) predicateExpr(q *QueryExpr, retfield bool) error {
 			return err
 		}
 	case Range:
-		err = e.json(strings.Join(q.LHS, "."))
+		err = e.json(StaticPath(q.LHS).String())
 		if err != nil {
 			return err
 		}
@@ -386,7 +388,10 @@ func (e *Encoder) pathExpr(v PathExpr, retfield bool) error {
 		default:
 			return fmt.Errorf("unexpected step type %v", step)
 		case FieldStep:
-			err := e.emit("." + step.Field)
+			if step.Field == "" {
+				return fmt.Errorf("%w: empty path field", ErrMalformedStmt)
+			}
+			err := e.emit("." + pathComponentString(step.Field))
 			if err != nil {
 				return err
 			}
@@ -525,6 +530,9 @@ func (e *Encoder) orderBy(orderBy []OrderBy) error {
 			if err != nil {
 				return err
 			}
+		}
+		if !isPath(order.Field) {
+			return fmt.Errorf("%w: invalid ORDER BY path %q", ErrMalformedStmt, order.Field.String())
 		}
 		err := e.emit(order.String())
 		if err != nil {
