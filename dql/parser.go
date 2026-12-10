@@ -396,10 +396,13 @@ func parsePathExpr(l *lexer, base Expr) (path PathExpr, err error) {
 		}
 		switch next.Type {
 		default:
-			return PathExpr{}, errUnexpectedToken(next, "IDENT(field) | `[`")
-		case identToken:
-			l.Eat(1)
-			path.Steps = append(path.Steps, NewFieldStep(next.Value))
+			return PathExpr{}, errUnexpectedToken(next, "IDENT(field) | STRING(field) | `[`")
+		case identToken, keywordToken, stringToken:
+			field, err := parsePathStep(l)
+			if err != nil {
+				return PathExpr{}, err
+			}
+			path.Steps = append(path.Steps, NewFieldStep(field))
 		case lbrackToken:
 			l.Eat(1)
 			expr, err := parseExpr(l)
@@ -471,16 +474,15 @@ func parseBoolExpr(l *lexer) (BoolExpr, error) {
 }
 
 func parseStaticPath(l *lexer) (StaticPath, error) {
-	path := make(StaticPath, 0, 1)
+	tok, err := l.Next()
+	if err != nil {
+		return nil, err
+	}
+	if !isPathIdent(tok) {
+		return nil, errUnexpectedToken(tok, `IDENT`)
+	}
+	path := StaticPath{tok.Value}
 	for {
-		tok, err := l.Next()
-		if err != nil {
-			return nil, err
-		}
-		if tok.Type != identToken {
-			return nil, errUnexpectedToken(tok, `IDENT`)
-		}
-		path = append(path, tok.Value)
 		tok, err = l.Peek()
 		if err != nil {
 			return nil, err
@@ -489,8 +491,35 @@ func parseStaticPath(l *lexer) (StaticPath, error) {
 			break
 		}
 		l.Eat(1)
+		step, err := parsePathStep(l)
+		if err != nil {
+			return nil, err
+		}
+		path = append(path, step)
 	}
 	return path, nil
+}
+
+func parsePathStep(l *lexer) (string, error) {
+	tok, err := l.Next()
+	if err != nil {
+		return "", err
+	}
+	switch tok.Type {
+	case identToken, keywordToken:
+		return tok.Value, nil
+	case stringToken:
+		if tok.Value == "" {
+			return "", errUnexpectedToken(tok, `non-empty STRING(path)`)
+		}
+		return tok.Value, nil
+	default:
+		return "", errUnexpectedToken(tok, `IDENT | STRING(path)`)
+	}
+}
+
+func isPathIdent(tok tokval) bool {
+	return tok.Type == identToken || tok.Type == keywordToken
 }
 
 func parseListExpr(l *lexer) (ListExpr, error) {
@@ -591,7 +620,7 @@ func parseWhere(l *lexer) (where *QueryExpr, err error) {
 	if tok.Type == lbraceToken {
 		return parseLegacyQuery(l)
 	}
-	if tok.Type != identToken {
+	if !isPathIdent(tok) {
 		return nil, errUnexpectedToken(tok, "IDENT | {")
 	}
 	left, err := parsePredicate(l)
@@ -623,32 +652,9 @@ func parseWhere(l *lexer) (where *QueryExpr, err error) {
 }
 
 func parsePredicate(l *lexer) (*QueryExpr, error) {
-	tok, err := l.Next()
+	lhs, err := parseStaticPath(l)
 	if err != nil {
 		return nil, err
-	}
-	if tok.Type != identToken {
-		return nil, errUnexpectedToken(tok, "IDENT(field)")
-	}
-	lhs := StaticPath{tok.Value}
-	for {
-		next, err := l.Peek()
-		if err != nil {
-			return nil, err
-		}
-		if next.Type != dotToken {
-			break
-		}
-		l.Eat(1)
-		next, err = l.Peek()
-		if err != nil {
-			return nil, err
-		}
-		if next.Type != identToken {
-			return nil, errUnexpectedToken(next, "IDENT(path)")
-		}
-		lhs = append(lhs, next.Value)
-		l.Eat(1)
 	}
 	op, err := l.Next()
 	if err != nil {

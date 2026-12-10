@@ -20,6 +20,12 @@ func TestEncoder(t *testing.T) {
 		err    error
 	}
 
+	dotted, err := dql.Parse(`SEARCH items WHERE content."a.b" = 1;
+		SEARCH items WHERE content.a.b = 2 OR content."a.b" = 3;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []testcase{
 		{
 			name: "empty program",
@@ -91,6 +97,19 @@ func TestEncoder(t *testing.T) {
 			shape: `SEARCH test WHERE {"text":{"$eq":$1}};`,
 			values: []dql.Expr{
 				dql.NewStringExpr("test"),
+			},
+		},
+		{
+			name: "legacy WHERE for dotted path steps",
+			in:   dotted,
+			out: `SEARCH items WHERE {"content.a.b":{"$eq":1}};` +
+				`SEARCH items WHERE {"$or":[{"content.a.b":{"$eq":2}},{"content.a.b":{"$eq":3}}]};`,
+			shape: `SEARCH items WHERE {"content.a.b":{"$eq":$1}};` +
+				`SEARCH items WHERE {"$or":[{"content.a.b":{"$eq":$2}},{"content.a.b":{"$eq":$3}}]};`,
+			values: []dql.Expr{
+				dql.NewNumberExpr(1),
+				dql.NewNumberExpr(2),
+				dql.NewNumberExpr(3),
 			},
 		},
 		{
@@ -239,21 +258,21 @@ func TestEncoder(t *testing.T) {
 			},
 		},
 		{
-			name: "stmt with $exists predicate",
+			name: "stmt with $exists over a dotted path step",
 			in: dql.Program{
 				Stmts: dql.Stmts{
 					{
 						Op:     dql.SEARCH,
 						Entity: "test",
 						Where: &dql.QueryExpr{
-							LHS: dql.Path("some", "field"),
+							LHS: dql.Path("content", "a.b"),
 							OP:  dql.Exists,
 						},
 					},
 				},
 			},
-			out:   `SEARCH test WHERE {"$exists":"some.field"};`,
-			shape: `SEARCH test WHERE {"$exists":"some.field"};`,
+			out:   `SEARCH test WHERE {"$exists":"content.a.b"};`,
+			shape: `SEARCH test WHERE {"$exists":"content.a.b"};`,
 		},
 		{
 			name: "stmt with $missing predicate",
@@ -432,5 +451,63 @@ func TestEncoder(t *testing.T) {
 				t.Fatal(diff)
 			}
 		})
+	}
+}
+
+func TestEncoderRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	// Strings are encoded with json.Marshal, so every JSON escape it emits must parse back.
+	for _, in := range []string{
+		`SEARCH test content.pt-BR WHERE {"$and":[{"content.pt-BR":"a \"quoted\" <b> & c\nd \\ é 😀"}]};`,
+		`SEARCH test WHERE {"$and":[{"text":"line\u2028sep\ttab"}]};`,
+	} {
+		want, err := dql.Parse(in)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", in, err)
+		}
+		var buf bytes.Buffer
+		if err := dql.NewEncoder(&buf).Encode(want); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dql.Parse(buf.String())
+		if err != nil {
+			t.Fatalf("parsing encoded %s: %v", buf.String(), err)
+		}
+		if diff := cmp.Diff(got, want); diff != "" {
+			t.Fatalf("encoded %s: %s", buf.String(), diff)
+		}
+	}
+}
+
+func TestPathStepSpelling(t *testing.T) {
+	t.Parallel()
+
+	const src = `SEARCH items content."_id", content.   spaced, content."123"
+		WHERE content."_id" = 1 AND content."123" = 2
+		ORDER BY content.   spaced, content."_id", content."123";
+		SEARCH items WHERE {"$and":[{"$exists":"content.   spaced"}]};`
+	const want = `SEARCH items content."_id",content.spaced,content."123"` +
+		` WHERE {"$and":[{"content._id":{"$eq":1}},{"content.123":{"$eq":2}}]}` +
+		` ORDER BY content.spaced ASC,content."_id" ASC,content."123" ASC;` +
+		`SEARCH items WHERE {"$and":[{"$exists":"content.   spaced"}]};`
+
+	prog, err := dql.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := dql.NewEncoder(&buf).Encode(prog); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != want {
+		t.Fatalf("encoded %q, want %q", got, want)
+	}
+	decoded, err := dql.Parse(buf.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(prog, decoded); diff != "" {
+		t.Fatal(diff)
 	}
 }

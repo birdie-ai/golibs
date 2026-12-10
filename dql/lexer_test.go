@@ -15,6 +15,8 @@ func TestLexer(t *testing.T) {
 		in   string
 		out  tokvals
 		err  error
+		// errLine and errCol are the position the error reports.
+		errLine, errCol int
 	}
 
 	for _, tc := range []testcase{
@@ -138,6 +140,126 @@ func TestLexer(t *testing.T) {
 				token(eofToken, "", 407, 18, 3),
 			},
 		},
+		{
+			name: "ident with BCP 47 language tag",
+			in:   `content.pt-BR`,
+			out: tokvals{
+				token(identToken, "content", 0, 0, 1),
+				token(dotToken, ".", 7, 0, 8),
+				token(identToken, "pt-BR", 8, 0, 9),
+				token(eofToken, "", 13, 0, 14),
+			},
+		},
+		{
+			name: "dashed idents",
+			in:   `SEARCH some-dashed-entity a--b_c LIMIT 100`,
+			out: tokvals{
+				token(keywordToken, "SEARCH", 0, 0, 1),
+				token(identToken, "some-dashed-entity", 7, 0, 8),
+				token(identToken, "a--b_c", 26, 0, 27),
+				token(keywordToken, "LIMIT", 33, 0, 34),
+				token(numberToken, "100", 39, 0, 40),
+				token(eofToken, "", 42, 0, 43),
+			},
+		},
+		{
+			name: "string with JSON escapes",
+			in:   `"\" \\ \/ \b \f \n \r \t \u003c\u00e9"`,
+			out: tokvals{
+				token(stringToken, "\" \\ / \b \f \n \r \t <\u00e9", 0, 0, 1),
+				token(eofToken, "", 38, 0, 39),
+			},
+		},
+		{
+			name: "string with surrogate pair and lone surrogate",
+			in:   `"\ud83d\ude00 \ud83d"`,
+			out: tokvals{
+				token(stringToken, "\U0001F600 \uFFFD", 0, 0, 1),
+				token(eofToken, "", 21, 0, 22),
+			},
+		},
+		{
+			name: "lone surrogate keeps the following escape",
+			in:   "\"\\udc00\\u0041\\ud83d\\u0042\"",
+			out: tokvals{
+				token(stringToken, "�A�B", 0, 0, 1),
+				token(eofToken, "", 26, 0, 27),
+			},
+		},
+		{
+			name:    "dash must precede a letter or digit",
+			in:      `content.pt-`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  11,
+		},
+		{
+			name: "ident with repeated dash",
+			in:   `content.a--b`,
+			out: tokvals{
+				token(identToken, "content", 0, 0, 1),
+				token(dotToken, ".", 7, 0, 8),
+				token(identToken, "a--b", 8, 0, 9),
+				token(eofToken, "", 12, 0, 13),
+			},
+		},
+		{
+			name: "ident with dash outside a path step",
+			in:   `LIMIT-1`,
+			out: tokvals{
+				token(identToken, "LIMIT-1", 0, 0, 1),
+				token(eofToken, "", 7, 0, 8),
+			},
+		},
+		{
+			name:    "unexpected character",
+			in:      `id & 1`,
+			err:     errUnexpectedChar,
+			errLine: 0,
+			errCol:  4,
+		},
+		{
+			name:    "unfinished string",
+			in:      `"abc`,
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  5,
+		},
+		{
+			name:    "unfinished escape",
+			in:      `"abc\`,
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  6,
+		},
+		{
+			name:    "unknown escape",
+			in:      `"\x"`,
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  3,
+		},
+		{
+			name:    "invalid unicode escape",
+			in:      `"\u12g4"`,
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  6,
+		},
+		{
+			name:    "short unicode escape",
+			in:      `"\u12`,
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  6,
+		},
+		{
+			name:    "escaped newline",
+			in:      "\"\\\n\"",
+			err:     ErrSyntax,
+			errLine: 0,
+			errCol:  3,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newlexer(tc.in)
@@ -147,7 +269,7 @@ func TestLexer(t *testing.T) {
 				tok, err := l.Next()
 				errs = append(errs, err)
 				got = append(got, tok)
-				if tok.Type == eofToken {
+				if err != nil || tok.Type == eofToken {
 					break
 				}
 			}
@@ -155,6 +277,13 @@ func TestLexer(t *testing.T) {
 				t.Fatalf("unexpected err[%v], want[%v]", goterr, tc.err)
 			}
 			if tc.err != nil {
+				var lexErr Error
+				if !errors.As(errors.Join(errs...), &lexErr) {
+					t.Fatalf("err[%v] is not an Error", errors.Join(errs...))
+				}
+				if lexErr.Line != tc.errLine || lexErr.Column != tc.errCol {
+					t.Fatalf("err at %d:%d, want %d:%d", lexErr.Line, lexErr.Column, tc.errLine, tc.errCol)
+				}
 				return
 			}
 			if diff := cmp.Diff(got, tc.out); diff != "" {

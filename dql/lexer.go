@@ -1,8 +1,11 @@
 package dql
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"unicode"
 	"unicode/utf8"
 )
@@ -18,8 +21,7 @@ type lexer struct {
 
 // lexer errors
 var (
-	errUnfinishedEscape = errors.New(`unfinished escape (\)`)
-	errUnknownEscapeSeq = errors.New(`unknown escape sequence`)
+	errUnexpectedChar = errors.New(`unexpected character`)
 )
 
 func newlexer(in string) *lexer {
@@ -103,7 +105,11 @@ func (l *lexer) next() (tokval, error) {
 		if unicode.IsDigit(r) {
 			return l.lexNumber(r, curpos), nil
 		}
-		panic(fmt.Sprintf("%c", r))
+		return tokval{}, Error{
+			err:    fmt.Errorf("%w: %q", errUnexpectedChar, r),
+			Line:   curpos.Line,
+			Column: curpos.Column,
+		}
 	}
 }
 
@@ -116,11 +122,16 @@ func (l *lexer) lexIdent(r rune, pos Pos) tokval {
 		if r == eof {
 			break
 		}
-		if !unicode.IsLetter(r) && r != '_' && !unicode.IsDigit(r) {
+		if !isIdentChar(r) {
 			break
 		}
 		l.eat(r, width)
 		ident = append(ident, r)
+	}
+	if ident[len(ident)-1] == '-' {
+		ident = ident[:len(ident)-1]
+		l.pos--
+		l.col--
 	}
 	str := string(ident)
 	if _, ok := keywords[str]; ok {
@@ -149,48 +160,60 @@ func (l *lexer) lexNumber(r rune, pos Pos) tokval {
 }
 
 func (l *lexer) lexString(pos Pos) (tokval, error) {
-	str := make([]rune, 0, 64)
-	var escaped bool
-	for {
-		r, width := l.peek()
-		if r == eof {
-			break
-		}
-		if !escaped && r == '"' {
-			l.eat(r, width)
-			break
-		}
-		if escaped {
-			switch r {
-			case '\\':
-			default:
-				return tokval{}, Error{
-					err:    fmt.Errorf("%w: \\%c", errUnknownEscapeSeq, r),
-					Line:   l.line,
-					Column: l.col,
-				}
-			}
-		}
-		escaped = !escaped && r == '\\'
-		if escaped {
-			l.eat(r, width)
-			continue
-		}
-		l.eat(r, width)
-		str = append(str, r)
+	dec := json.NewDecoder(bytes.NewReader(l.in[pos.Byte:]))
+	tok, err := dec.Token()
+	if err != nil {
+		return tokval{}, l.jsonSyntaxError(pos, l.in[pos.Byte:], err)
 	}
-	if escaped {
+	str, ok := tok.(string)
+	if !ok {
 		return tokval{}, Error{
-			err:    errUnfinishedEscape,
-			Line:   l.line,
-			Column: l.col,
+			err:    fmt.Errorf("%w: expected JSON string, found %T", errUnexpectedChar, tok),
+			Line:   pos.Line,
+			Column: pos.Column,
 		}
 	}
-	return tokval{
-		Type:  stringToken,
-		Value: string(str),
-		Pos:   pos,
-	}, nil
+	end := pos.Byte + int(dec.InputOffset())
+	for l.pos < end {
+		r, width := l.peek()
+		l.eat(r, width)
+	}
+	return tokval{Type: stringToken, Value: str, Pos: pos}, nil
+}
+
+func (l *lexer) jsonSyntaxError(pos Pos, in []byte, err error) error {
+	offset := 0
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		offset = int(syntaxErr.Offset) - 1
+		if offset < 0 {
+			offset = 0
+		} else if offset > len(in) {
+			offset = len(in)
+		}
+	} else if errors.Is(err, io.ErrUnexpectedEOF) {
+		offset = len(in)
+	}
+
+	line, col := pos.Line, pos.Column
+	for i := 0; i < offset; {
+		r, width := utf8.DecodeRune(in[i:offset])
+		if width == 0 {
+			break
+		}
+		if r == '\n' {
+			line++
+			col = 0
+		} else {
+			col++
+		}
+		i += width
+	}
+	return Error{
+		err:    fmt.Errorf("%w: %w", ErrSyntax, err),
+		Line:   line,
+		Column: col,
+	}
 }
 
 func (l *lexer) peek() (rune, int) {
